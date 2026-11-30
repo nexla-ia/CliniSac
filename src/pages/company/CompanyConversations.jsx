@@ -851,8 +851,14 @@ export default function CompanyConversations() {
         if (data?.[0]) existing = { id: data[0].id, stage_id: data[0].stage_id }
       }
       if (existing) {
-        const { error } = await supabase.from('crm_contacts')
-          .update({ stage_id: stageId, funil_id: funilId, data_entrada_etapa: now }).eq('id', existing.id)
+        // Colocar no CRM pela conversa também traz de volta um lead que tinha sido
+        // removido (senão ele ganhava a etapa mas continuava escondido do quadro).
+        let { error } = await supabase.from('crm_contacts')
+          .update({ stage_id: stageId, funil_id: funilId, data_entrada_etapa: now, removido: false, removido_at: null }).eq('id', existing.id)
+        if (error && /removido/i.test(error.message || '')) {
+          ;({ error } = await supabase.from('crm_contacts')
+            .update({ stage_id: stageId, funil_id: funilId, data_entrada_etapa: now }).eq('id', existing.id))
+        }
         if (error) { setToast({ message: 'Erro ao mover no CRM: ' + error.message, color: '#DC2626' }); setTimeout(() => setToast(null), 5000); return }
         setCrmLeadMap(prev => ({ ...prev, [key]: { id: existing.id, stage_id: stageId } }))
       } else {
