@@ -855,13 +855,55 @@ export default function CompanyCRM() {
     if (err) { alert('Erro ao reordenar as etapas: ' + err.error.message); load() }
   }
 
-  // Exclui a etapa. Se tiver leads, move-os pra primeira etapa restante.
-  async function handleDeleteStage(stage) {
+  // "Leads automáticos" do funil: desligado, nenhum lead entra sozinho nele
+  // (o gatilho crm_autocreate_on_message só usa funil com auto_leads ligado).
+  const [savingAuto, setSavingAuto] = useState(false)
+  async function toggleAutoLeads(funnel) {
+    if (!funnel || savingAuto) return
+    const next = funnel.auto_leads === false
+    setSavingAuto(true)
+    const { error } = await supabase.from('crm_funnels').update({ auto_leads: next }).eq('id', funnel.id)
+    setSavingAuto(false)
+    if (error) {
+      alert(/auto_leads/i.test(error.message || '')
+        ? 'Para usar essa chave, rode a migration 20261204_crm_leads_automaticos_chave no Supabase.'
+        : 'Erro ao salvar: ' + error.message)
+      return
+    }
+    setFunnels(prev => prev.map(f => f.id === funnel.id ? { ...f, auto_leads: next } : f))
+  }
+
+  // Tira do CRM (soft-delete: não volta) todos os leads cuja etapa principal é esta.
+  async function removeLeadsOfStage(stage) {
+    const ids = contacts.filter(c => c.stage_id === stage.id).map(c => c.id)
+    const { error } = await supabase.from('crm_contacts')
+      .update({ removido: true, removido_at: new Date().toISOString() })
+      .eq('instancia', instance).eq('stage_id', stage.id)
+    if (error) { alert('Erro ao remover os leads: ' + error.message); return false }
+    if (ids.length) await supabase.from('crm_contact_funnels').delete().in('contact_id', ids)
+    const gone = new Set(ids)
+    setContacts(prev => prev.filter(c => !gone.has(c.id)))
+    setMemberships(prev => prev.filter(m => !gone.has(m.contact_id)))
+    return true
+  }
+
+  async function emptyStage(stage) {
+    const n = contacts.filter(c => c.stage_id === stage.id).length
+    if (!n) return
+    if (!window.confirm(`Remover os ${n} leads de "${stage.nome}" do CRM?\n\nEles somem do quadro e não voltam sozinhos. A etapa continua.`)) return
+    if (await removeLeadsOfStage(stage)) setStageModal(null)
+  }
+
+  // Exclui a etapa. Com leads: move pra primeira etapa restante OU tira do CRM.
+  async function handleDeleteStage(stage, { removeLeads = false } = {}) {
     const remaining = funStages.filter(s => s.id !== stage.id)
     const fallback = remaining[0]
+    if (removeLeads) {
+      if (!(await removeLeadsOfStage(stage))) return
+    }
     // SEMPRE reatribui pelo banco (não pelo byStage, que é filtrado por busca/temperatura
     // e poderia esconder leads reais → ficariam órfãos apontando pra etapa deletada).
-    if (fallback) {
+    else if (fallback) {
       const now = new Date().toISOString()
       const { error } = await supabase.from('crm_contacts')
         .update({ stage_id: fallback.id, data_entrada_etapa: now })
@@ -1191,6 +1233,27 @@ export default function CompanyCRM() {
           style={{ display:'inline-flex', alignItems:'center', gap:5, marginLeft:10, padding:'6px 11px', borderRadius:20, fontSize:11, fontWeight:600, cursor:'pointer', border:`1px solid ${tempModal ? '#2563EB' : C.border}`, background: tempModal ? '#EFF6FF' : 'transparent', color: tempModal ? C.blue : C.slate }}>
           <Thermometer size={13} /> Temperaturas
         </button>
+
+        {/* Leads automáticos do funil aberto: liga/desliga a entrada sozinha */}
+        {(() => {
+          const f = funnels.find(x => x.id === activeFunnel)
+          if (!f) return null
+          const on = f.auto_leads !== false
+          return (
+            <button onClick={() => toggleAutoLeads(f)} disabled={savingAuto}
+              className="crm-btn"
+              title={on
+                ? 'Ligado: quem escreve pra clínica pela 1ª vez (e não é paciente) entra neste funil sozinho. Clique pra desligar.'
+                : 'Desligado: nenhum lead entra sozinho neste funil, só os que a equipe adicionar. Clique pra ligar.'}
+              style={{ display:'inline-flex', alignItems:'center', gap:7, marginLeft:8, padding:'5px 11px 5px 7px', borderRadius:20, fontSize:11, fontWeight:700, cursor:'pointer',
+                border:`1px solid ${on ? '#86EFAC' : C.border}`, background: on ? '#F0FDF4' : 'transparent', color: on ? '#15803D' : C.muted, opacity: savingAuto ? 0.6 : 1 }}>
+              <span style={{ width:26, height:15, borderRadius:999, background: on ? '#16A34A' : '#CBD5E1', position:'relative', transition:'background .15s', flexShrink:0 }}>
+                <span style={{ position:'absolute', top:2, left: on ? 13 : 2, width:11, height:11, borderRadius:'50%', background:'#fff', transition:'left .15s' }} />
+              </span>
+              Leads automáticos {on ? 'ligados' : 'desligados'}
+            </button>
+          )
+        })()}
 
         <div style={{ flex:1 }} />
 
@@ -2213,6 +2276,13 @@ export default function CompanyCRM() {
               </div>
 
               <div style={{ display:'flex',gap:8,marginTop:22,alignItems:'center' }}>
+                {editing && contacts.some(c => c.stage_id === liveStage?.id) && (
+                  <button onClick={()=>emptyStage(liveStage)}
+                    title="Tira todos os leads desta etapa do CRM (a etapa continua)"
+                    style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 12px',borderRadius:8,border:`1px solid ${C.border}`,background:C.card,color:C.slate,cursor:'pointer',fontSize:13,fontWeight:600 }}>
+                    <X size={13}/> Esvaziar
+                  </button>
+                )}
                 {editing && funStages.length > 1 && (
                   <button onClick={()=>setConfirmDelStage(liveStage)}
                     style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 14px',borderRadius:8,border:'1px solid #FECACA',background:'#FEF2F2',color:'#DC2626',cursor:'pointer',fontSize:13,fontWeight:600 }}>
@@ -2240,14 +2310,21 @@ export default function CompanyCRM() {
             <div style={{ fontWeight:800,fontSize:15,color:C.navy,marginBottom:8 }}>Excluir "{confirmDelStage.nome}"?</div>
             <div style={{ fontSize:12.5,color:C.slate,lineHeight:1.6,marginBottom:18 }}>
               {(byStage[confirmDelStage.id]||[]).length > 0
-                ? <>Os <strong>{(byStage[confirmDelStage.id]||[]).length} leads</strong> desta etapa vão pra <strong>{funStages.find(s=>s.id!==confirmDelStage.id)?.nome}</strong>. Essa ação não pode ser desfeita.</>
+                ? <>Esta etapa tem <strong>{(byStage[confirmDelStage.id]||[]).length} leads</strong>. Você pode <strong>movê-los pra "{funStages.find(s=>s.id!==confirmDelStage.id)?.nome}"</strong> ou <strong>removê-los do CRM</strong>. Essa ação não pode ser desfeita.</>
                 : <>A etapa será removida do funil. Essa ação não pode ser desfeita.</>}
             </div>
-            <div style={{ display:'flex',gap:8,justifyContent:'flex-end' }}>
+            <div style={{ display:'flex',gap:8,justifyContent:'flex-end',flexWrap:'wrap' }}>
               <button onClick={()=>setConfirmDelStage(null)} style={{ padding:'8px 16px',borderRadius:8,border:`1px solid ${C.border}`,background:'none',cursor:'pointer',fontSize:13,color:C.slate }}>Cancelar</button>
+              {(byStage[confirmDelStage.id]||[]).length > 0 && (
+                <button onClick={()=>handleDeleteStage(confirmDelStage, { removeLeads: true })}
+                  title="Exclui a etapa e tira os leads dela do CRM (eles não voltam sozinhos)"
+                  style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 14px',borderRadius:8,border:'1px solid #FECACA',background:'#FEF2F2',color:'#DC2626',cursor:'pointer',fontSize:13,fontWeight:700 }}>
+                  <Trash2 size={13}/> Excluir e remover leads
+                </button>
+              )}
               <button onClick={()=>handleDeleteStage(confirmDelStage)}
                 style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 18px',borderRadius:8,background:'#DC2626',color:'#fff',border:'none',cursor:'pointer',fontSize:13,fontWeight:700 }}>
-                <Trash2 size={13}/> Excluir etapa
+                <Trash2 size={13}/> {(byStage[confirmDelStage.id]||[]).length > 0 ? 'Excluir e mover leads' : 'Excluir etapa'}
               </button>
             </div>
           </div>
