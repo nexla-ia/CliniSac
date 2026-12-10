@@ -192,7 +192,7 @@ export default function NpsEnvioManual() {
               <label key={c.numero} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderBottom: '1px solid var(--border)', fontSize: 12.5, cursor: 'pointer' }}>
                 <input type="checkbox" checked={marcados.has(c.numero)} onChange={() => toggle(c.numero)} />
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.nome || 'Sem nome'}</span>
-                <span style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>+{c.numero}</span>
+                <span style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{fmtNumero(c.numero)}</span>
               </label>
             ))}
           </div>
@@ -222,7 +222,7 @@ export default function NpsEnvioManual() {
                 {planilha.invalidos > 0 && <> · <span style={{ color: '#B45309' }}>{planilha.invalidos} linha(s) sem telefone válido</span></>}
               </div>
               <div style={{ marginTop: 6, color: 'var(--text-muted)', fontSize: 11.5 }}>
-                Ex.: {planilha.contatos.slice(0, 3).map(c => `${c.nome || 'Sem nome'} (+${c.numero})`).join(' · ')}
+                Ex.: {planilha.contatos.slice(0, 3).map(c => `${c.nome || 'Sem nome'} (${fmtNumero(c.numero)})`).join(' · ')}
               </div>
             </div>
           )}
@@ -261,6 +261,12 @@ export default function NpsEnvioManual() {
       )}
     </div>
   )
+}
+
+// +55 (69) 98400-0001 / +55 (69) 8400-0001; estrangeiro fica +<dígitos>
+function fmtNumero(d) {
+  const m = String(d || '').match(/^55(\d{2})(\d{4,5})(\d{4})$/)
+  return m ? `+55 (${m[1]}) ${m[2]}-${m[3]}` : `+${d}`
 }
 
 function tempoTexto(n) {
