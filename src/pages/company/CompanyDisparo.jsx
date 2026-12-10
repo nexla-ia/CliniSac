@@ -416,7 +416,8 @@ export default function CompanyDisparo() {
   }
 
   async function sincronizarEnvios(campanhaId, destinatarios) {
-    const rows = destinatarios.map(d => ({
+    // Só contatos: disparo pra grupo não é usado (o fluxo do n8n ignora).
+    const rows = destinatarios.filter(d => d.tipo !== 'grupo').map(d => ({
       campanha_id: campanhaId,
       instancia: instance,
       tipo: d.tipo,
@@ -495,7 +496,7 @@ export default function CompanyDisparo() {
     }
     await sincronizarEnvios(c.id, c.destinatarios)
     const { data: pendentes } = await supabase.from('disparo_envios').select('*')
-      .eq('campanha_id', c.id).in('status', ['pendente', 'erro'])
+      .eq('campanha_id', c.id).eq('tipo', 'contato').in('status', ['pendente', 'erro'])
     if (!pendentes?.length) return
     setDisparoStatus(prev => ({ ...prev, [c.id]: 'disparando' }))
     try {
@@ -547,7 +548,6 @@ export default function CompanyDisparo() {
       // Marca os CONTATOS desta leva como enviados: sem isso o próximo disparo
       // sorteava de novo entre todos (quem já recebeu recebia de novo) e o
       // limite mensal nunca era contado (ele soma status 'enviado' do mês).
-      // Grupos ficam pendentes: o fluxo do n8n hoje só processa contatos.
       const idsContatos = contatosAlvo.map(e => e.id)
       for (let i = 0; i < idsContatos.length; i += 100) {
         const { error: stErr } = await supabase.from('disparo_envios')
@@ -856,7 +856,7 @@ export default function CompanyDisparo() {
                     <div style={{ display: 'flex', gap: 4, background: 'var(--border)', padding: 3, borderRadius: 8 }}>
                       {[
                         { key: 'contatos', label: 'Contatos', icon: Phone, total: contatosParaLista.length },
-                        { key: 'grupos', label: 'Grupos', icon: Users, total: gruposParaLista.length },
+                        // Grupos fora do disparo: o fluxo do n8n só envia pra contatos.
                       ].map(o => (
                         <button key={o.key} onClick={() => setDestTab(o.key)}
                           style={{
