@@ -5,10 +5,12 @@ const EmojiPicker = lazy(() => import('emoji-picker-react'))
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
+import { isModuleOn } from '../../lib/planLimits'
+import { numeroParaEnvio } from '../../lib/planilha'
 import { fetchConversaContatos } from '../../lib/queries'
 import { detectSendError, isN8nInfraNoise } from '../../lib/sendStatus'
 import { normalizePhoneDigits, isForeign11 } from '../../lib/phoneBR'
-import { MessageSquare, Bot, User, PhoneCall, CheckCircle2, X, Send, Headset, Sparkles, Inbox, UserCheck, Archive, Mic, Square, Trash2, Paperclip, FileText, Image as ImageIcon, Calendar, UserPlus, BookUser, Lock, ArrowRightLeft, ChevronLeft, Pencil, Film, Mail, MailOpen, AlertCircle, Plus, Reply, Search, MapPin, ExternalLink, LocateFixed, Kanban, Check, CheckCheck, MoreHorizontal, ChevronRight, BarChart3, Copy, RotateCw } from 'lucide-react'
+import { MessageSquare, Bot, User, PhoneCall, CheckCircle2, X, Send, Headset, Sparkles, Inbox, UserCheck, Archive, Mic, Square, Trash2, Paperclip, FileText, Image as ImageIcon, Calendar, UserPlus, BookUser, Lock, ArrowRightLeft, ChevronLeft, Pencil, Film, Mail, MailOpen, AlertCircle, Plus, Reply, Search, MapPin, ExternalLink, LocateFixed, Kanban, Check, CheckCheck, MoreHorizontal, ChevronRight, BarChart3, Copy, RotateCw, Star } from 'lucide-react'
 import { useContactTags, TagPicker, TagList, TagFilter, stripPhoneSuffix, buildTagFilter } from '../../components/Tags'
 import QuickMessages from '../../components/QuickMessages'
 import ConfirmModal from '../../components/ConfirmModal'
@@ -942,6 +944,36 @@ export default function CompanyConversations() {
       notes: existing?.notes || '',
     })
     setContextMenu(null)
+  }
+
+  // Pesquisa de satisfação (NPS) avulsa pra este contato: entra na fila
+  // nps_envios e o banco manda em até 1 minuto (mesma enquete da pós-consulta).
+  async function handleSendNps(contact, nome) {
+    if (!contact || !instance) return
+    if (!window.confirm(`Enviar a pesquisa de satisfação para ${nome || contact.phone}?`)) return
+    // Número REAL do contato (o da última mensagem recebida dele), igual ao envio normal.
+    let raw = contact.session_id
+    try {
+      const { data: lastIn } = await supabase.from('mensagens_geral')
+        .select('numero').eq('instancia', instance)
+        .in('numero', numeroVariants(contact.session_id))
+        .in('type', ['cliente', 'Cliente', 'human', 'Human'])
+        .order('id', { ascending: false }).limit(1).maybeSingle()
+      if (lastIn?.numero) raw = lastIn.numero
+    } catch {}
+    const numero = numeroParaEnvio(raw)
+    if (!numero) { setToast({ message: 'Número inválido para enviar a pesquisa.', color: '#DC2626' }); setTimeout(() => setToast(null), 4000); return }
+    const { error } = await supabase.from('nps_envios').insert({
+      instancia: instance, numero, nome: nome || null, origem: 'conversa',
+      created_by_email: session?.user?.email || null,
+    })
+    if (error) {
+      setToast({ message: /nps_envios/i.test(error.message) ? 'Falta rodar a migration 20261210_nps_envio_manual no Supabase.' : 'Erro: ' + error.message, color: '#DC2626' })
+      setTimeout(() => setToast(null), 6000)
+      return
+    }
+    setToast({ message: 'Pesquisa de satisfação na fila: sai em até 1 minuto.', color: '#16A34A' })
+    setTimeout(() => setToast(null), 4000)
   }
 
   async function handleSaveContact() {
@@ -3273,6 +3305,13 @@ export default function CompanyConversations() {
                               <Calendar size={15} color="#7C3AED" />
                               <span>Agendar consulta</span>
                             </button>
+                            {isModuleOn(session?.company, 'nps') && (
+                              <button style={mi} onMouseEnter={hov} onMouseLeave={out}
+                                onClick={() => { setMoreMenuOpen(false); handleSendNps(selected, nome) }}>
+                                <Star size={15} color="#CA8A04" />
+                                <span>Enviar pesquisa de satisfação</span>
+                              </button>
+                            )}
                             {canTransfer && (
                               <button style={mi} onMouseEnter={hov} onMouseLeave={out}
                                 onClick={() => { setMoreMenuOpen(false); setTransferModal(selected); setTransferringTo('') }}>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { Star } from 'lucide-react'
+import NpsEnvioManual from '../../components/NpsEnvioManual'
 import './Company.css'
 
 const labelStyle = {
@@ -155,6 +156,9 @@ export default function CompanyNps() {
           </div>
         </div>
       </div>
+
+      {/* Envio manual (sem agenda): contatos do sistema e/ou planilha */}
+      <NpsEnvioManual />
     </div>
   )
 }
