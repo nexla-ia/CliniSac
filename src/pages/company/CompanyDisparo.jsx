@@ -544,6 +544,19 @@ export default function CompanyDisparo() {
       if (!res.ok || detectSendError(text)) throw new Error(detectSendError(text) || `webhook retornou ${res.status}`)
 
       const nowIso = new Date().toISOString()
+      // Marca os CONTATOS desta leva como enviados: sem isso o próximo disparo
+      // sorteava de novo entre todos (quem já recebeu recebia de novo) e o
+      // limite mensal nunca era contado (ele soma status 'enviado' do mês).
+      // Grupos ficam pendentes: o fluxo do n8n hoje só processa contatos.
+      const idsContatos = contatosAlvo.map(e => e.id)
+      for (let i = 0; i < idsContatos.length; i += 100) {
+        const { error: stErr } = await supabase.from('disparo_envios')
+          .update({ status: 'enviado', enviado_em: nowIso })
+          .in('id', idsContatos.slice(i, i + 100))
+        if (stErr) console.warn('disparo_envios status:', stErr.message)
+      }
+      const marcados = new Set(idsContatos)
+      setEnvios(prev => prev.map(e => marcados.has(e.id) ? { ...e, status: 'enviado', enviado_em: nowIso } : e))
       await supabase.from('disparo_campanhas')
         .update({ last_disparo_at: nowIso, last_disparo_total: alvo.length })
         .eq('id', c.id)
