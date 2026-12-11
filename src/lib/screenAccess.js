@@ -18,7 +18,7 @@ export const SCREENS = [
   { key: 'financeiro', label: 'Financeiro',       viewer: false },
   { key: 'catalogo',   label: 'Catálogo Clínico', viewer: false },
   { key: 'metricas',   label: 'Métricas',         viewer: false },
-  { key: 'nps',        label: 'NPS',              viewer: false },
+  { key: 'nps',        label: 'NPS',              viewer: true },
 ]
 
 export function screenDefault(role, key) {
