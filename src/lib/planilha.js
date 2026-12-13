@@ -2,6 +2,8 @@
 // o .xlsx é um zip de XMLs — abre com DecompressionStream e lê a 1ª aba.
 // Devolve { contatos: [{ nome, numero }], invalidos, total }.
 
+import { normalizePhoneDigits } from './phoneBR'
+
 // ── zip ──────────────────────────────────────────────────────────────────────
 async function unzipEntries(buf) {
   const dv = new DataView(buf)
@@ -150,11 +152,15 @@ function pickColumns(rows) {
   return { header: -1, fone, nome }
 }
 
-export async function lerPlanilhaContatos(file) {
+async function lerLinhas(file) {
   const isXlsx = /\.xlsx$/i.test(file.name)
   if (/\.xls$/i.test(file.name)) throw new Error('Formato .xls antigo: no Excel, salve como .xlsx ou .csv')
   const rows = isXlsx ? await readXlsx(await file.arrayBuffer()) : readCsv(await file.text())
-  const linhas = rows.filter(r => r.some(c => String(c || '').trim()))
+  return rows.filter(r => r.some(c => String(c || '').trim()))
+}
+
+export async function lerPlanilhaContatos(file) {
+  const linhas = await lerLinhas(file)
   if (!linhas.length) return { contatos: [], invalidos: 0, total: 0 }
   const { header, fone, nome } = pickColumns(linhas)
   if (fone < 0) throw new Error('Não achei uma coluna de telefone na planilha')
@@ -170,4 +176,109 @@ export async function lerPlanilhaContatos(file) {
     contatos.push({ numero, nome: nome >= 0 ? (String(r[nome] || '').trim() || null) : null })
   }
   return { contatos, invalidos, total: dados.length }
+}
+
+// ── pacientes ────────────────────────────────────────────────────────────────
+// Importação na tela Pacientes: nome é obrigatório; telefone, e-mail, CPF,
+// nascimento e observações entram se a planilha tiver a coluna.
+
+export const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+
+const NAO_E_DO_PACIENTE = /social|mae|pai|respons|emerg|convenio|plano|medic|profission|usuario|atendente|vendedor/
+
+function achaColuna(cab, fortes, fracos, usados) {
+  for (const rx of [fortes, fracos]) {
+    if (!rx) continue
+    const i = cab.findIndex((c, j) => !usados.includes(j) && c && rx.test(c) && !NAO_E_DO_PACIENTE.test(c))
+    if (i >= 0) return i
+  }
+  return -1
+}
+
+function colunasPaciente(linhas) {
+  for (let i = 0; i < Math.min(5, linhas.length); i++) {
+    const cab = linhas[i].map(semAcento)
+    if (cab.some(c => /\d{6}/.test(c))) continue
+    const usados = []
+    const nome = achaColuna(cab, /^(nome( completo| do paciente| do cliente)?|paciente|cliente|name|full name)$/, /nome|paciente|cliente|name/, usados)
+    if (nome >= 0) usados.push(nome)
+    const fone = achaColuna(cab, /whats|celular|^cel\b/, /tel|fone|phone|numero|contato/, usados)
+    if (fone >= 0) usados.push(fone)
+    if (nome < 0 && fone < 0) continue
+    const email = achaColuna(cab, /e-?mail/, null, usados); if (email >= 0) usados.push(email)
+    const cpf = achaColuna(cab, /\bcpf\b/, null, usados); if (cpf >= 0) usados.push(cpf)
+    const nasc = achaColuna(cab, /nasc|aniversario|birth/, null, usados); if (nasc >= 0) usados.push(nasc)
+    const obs = achaColuna(cab, /obs|nota|anotac|comentario/, null, usados)
+    return { header: i, nome, fone, email, cpf, nasc, obs, titulos: linhas[i] }
+  }
+  // Sem cabeçalho: só nome + telefone, adivinhando pelas células.
+  const { fone, nome } = pickColumns(linhas)
+  return { header: -1, nome, fone, email: -1, cpf: -1, nasc: -1, obs: -1, titulos: null }
+}
+
+// 15/03/1990, 15-03-90, 1990-03-15 ou o número de série de data do Excel.
+export function parseDataNascimento(v) {
+  const s = String(v || '').trim()
+  if (!s) return null
+  let y, m, d
+  let mt
+  if ((mt = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/))) {
+    d = +mt[1]; m = +mt[2]; y = +mt[3]
+    if (y < 100) y += y > (new Date().getFullYear() % 100) ? 1900 : 2000
+  } else if ((mt = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) {
+    y = +mt[1]; m = +mt[2]; d = +mt[3]
+  } else if (/^\d{4,5}(\.\d+)?$/.test(s)) {
+    const dt = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86400000)
+    y = dt.getUTCFullYear(); m = dt.getUTCMonth() + 1; d = dt.getUTCDate()
+  } else return null
+  const ok = new Date(Date.UTC(y, m - 1, d))
+  if (ok.getUTCFullYear() !== y || ok.getUTCMonth() !== m - 1 || ok.getUTCDate() !== d) return null
+  if (y < 1900 || ok > new Date()) return null
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+function limpaCpf(v) {
+  const d = String(v || '').replace(/\D/g, '')
+  if (d.length < 9 || d.length > 11) return null
+  return d.padStart(11, '0') // Excel come o zero da frente
+}
+
+// Devolve { pacientes, semNome, telInvalido, repetidos, total, colunas }.
+// pacientes: [{ nome, numero|null, email, cpf, birth_date, notes }]
+export async function lerPlanilhaPacientes(file) {
+  const linhas = await lerLinhas(file)
+  const vazio = { pacientes: [], semNome: 0, telInvalido: 0, repetidos: 0, total: 0, colunas: {} }
+  if (!linhas.length) return vazio
+  const col = colunasPaciente(linhas)
+  if (col.nome < 0) throw new Error('Não achei a coluna de nome. Coloque na 1ª linha os títulos, ex.: Nome, Telefone')
+  const cel = (r, j) => (j >= 0 ? String(r[j] ?? '').trim() : '')
+  const dados = linhas.slice(col.header + 1)
+  const vistos = new Set()
+  const pacientes = []
+  let semNome = 0, telInvalido = 0, repetidos = 0
+  for (const r of dados) {
+    const nome = cel(r, col.nome).replace(/\s+/g, ' ')
+    if (!nome || !/[A-Za-zÀ-ú]/.test(nome)) { semNome++; continue }
+    const foneBruto = cel(r, col.fone)
+    let numero = foneBruto ? numeroParaEnvio(foneBruto) : ''
+    if (foneBruto && !numero) telInvalido++
+    const cpf = limpaCpf(cel(r, col.cpf))
+    const chave = numero ? 'f' + normalizePhoneDigits(numero) : (cpf ? 'c' + cpf : 'n' + semAcento(nome))
+    if (vistos.has(chave)) { repetidos++; continue }
+    vistos.add(chave)
+    const email = cel(r, col.email).toLowerCase()
+    pacientes.push({
+      nome,
+      numero: numero || null,
+      email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+      cpf,
+      birth_date: parseDataNascimento(cel(r, col.nasc)),
+      notes: cel(r, col.obs) || null,
+    })
+  }
+  const t = j => (j >= 0 ? (col.titulos ? String(col.titulos[j] || '').trim() : `coluna ${j + 1}`) : null)
+  return {
+    pacientes, semNome, telInvalido, repetidos, total: dados.length,
+    colunas: { nome: t(col.nome), telefone: t(col.fone), email: t(col.email), cpf: t(col.cpf), nascimento: t(col.nasc), observacoes: t(col.obs) },
+  }
 }

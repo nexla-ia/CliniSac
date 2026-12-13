@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -6,9 +6,10 @@ import { supabase } from '../../lib/supabase'
 import { findOwnerOfNumero, duplicateMessage, saveWithOptionalNumero, DUPLICATE } from '../../lib/savedContacts'
 import { fetchDistinctNumeros } from '../../lib/queries'
 import ConfirmModal from '../../components/ConfirmModal'
+import ImportarPacientes from '../../components/ImportarPacientes'
 import {
   Users, Search, Pencil, Trash2, X, Plus, Phone, Copy, Check, MessageSquare,
-  Mail, ShieldCheck, Sparkles,
+  Mail, ShieldCheck, Sparkles, Upload,
 } from 'lucide-react'
 import { TagFilter, TagList, useContactTags, buildTagFilter } from '../../components/Tags'
 import './Company.css'
@@ -30,6 +31,18 @@ function calcAge(d) {
   const m = now.getMonth() - dt.getMonth()
   if (m < 0 || (m === 0 && now.getDate() < dt.getDate())) age--
   return age
+}
+
+// Todos os pacientes da clínica (o Supabase devolve no máximo 1000 por vez).
+async function fetchAllPatients(instance) {
+  const out = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('saved_contacts').select('*')
+      .eq('instancia', instance).order('nome', { ascending: true }).order('id').range(from, from + 999)
+    if (error) return { data: out.length ? out : null, error }
+    out.push(...(data || []))
+    if (!data || data.length < 1000) return { data: out, error: null }
+  }
 }
 
 const labelStyle = {
@@ -58,12 +71,15 @@ export default function CompanyContacts() {
   const [confirmDelete, setConfirmDelete] = useState(null)
   const [deletingNow, setDeletingNow] = useState(false)
   const [phoneFocus, setPhoneFocus] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const importingRef = useRef(false) // importação em lote: ignora o realtime e recarrega no fim
+  importingRef.current = importOpen
 
   useEffect(() => {
     if (!instance) return
     setLoading(true)
     Promise.all([
-      supabase.from('saved_contacts').select('*').eq('instancia', instance).order('nome', { ascending: true }),
+      fetchAllPatients(instance),
       supabase.from('insurance_plans').select('id, name').eq('instancia', instance).eq('active', true).order('name'),
       fetchDistinctNumeros(instance),
     ]).then(([{ data: pat }, { data: plans }, msgs]) => {
@@ -83,6 +99,7 @@ export default function CompanyContacts() {
     const ch = supabase.channel(`patients-${instance}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'saved_contacts', filter: `instancia=eq.${instance}` },
         (p) => {
+          if (importingRef.current) return
           if (p.eventType === 'DELETE') {
             setPatients(prev => prev.filter(c => c.id !== p.old.id))
           } else if (p.new) {
@@ -96,6 +113,11 @@ export default function CompanyContacts() {
       .subscribe()
     return () => supabase.removeChannel(ch)
   }, [instance])
+
+  async function reloadPatients() {
+    const { data } = await fetchAllPatients(instance)
+    if (data) setPatients(data)
+  }
 
   function openNew() {
     setNewModal({ nome: '', numero: '' })
@@ -175,9 +197,14 @@ export default function CompanyContacts() {
             {loading ? 'Carregando...' : `${patients.length} paciente${patients.length === 1 ? '' : 's'} cadastrado${patients.length === 1 ? '' : 's'}`}
           </div>
         </div>
-        <button className="nx-btn-primary" onClick={openNew} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Plus size={14} /> Novo paciente
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="nx-btn-ghost" onClick={() => setImportOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Upload size={14} /> Importar planilha
+          </button>
+          <button className="nx-btn-primary" onClick={openNew} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Plus size={14} /> Novo paciente
+          </button>
+        </div>
       </div>
 
       <div className="nx-card" style={{ padding: '12px 16px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -317,6 +344,15 @@ export default function CompanyContacts() {
           </table>
           </div>
         </div>
+      )}
+
+      {importOpen && (
+        <ImportarPacientes
+          instancia={instance}
+          userEmail={session?.user?.email}
+          onClose={() => { setImportOpen(false); reloadPatients() }}
+          onDone={reloadPatients}
+        />
       )}
 
       <ConfirmModal
