@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
-import { lerPlanilhaPacientes, semAcento } from '../lib/planilha'
+import { lerPlanilhaPacientes, semAcento, fmtTelefone } from '../lib/planilha'
 import { normalizePhoneDigits } from '../lib/phoneBR'
 import { Upload, X, Download, CheckCircle2, AlertCircle, FileSpreadsheet } from 'lucide-react'
 
@@ -32,12 +32,6 @@ function baixarModelo() {
   a.download = 'modelo-pacientes.csv'
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-}
-
-const fmtFone = n => {
-  if (!n) return '—'
-  const m = n.match(/^55(\d{2})(\d{4,5})(\d{4})$/)
-  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : '+' + n
 }
 
 const fmtData = d => (d ? d.split('-').reverse().join('/') : '—')
@@ -185,7 +179,7 @@ export default function ImportarPacientes({ instancia, userEmail, onClose, onDon
                       {amostra.map((p, i) => (
                         <tr key={i}>
                           <td>{p.nome}</td>
-                          <td style={{ fontFamily: 'monospace' }}>{fmtFone(p.numero)}</td>
+                          <td style={{ fontFamily: 'monospace' }}>{fmtTelefone(p.numero)}</td>
                           {temCol('email') && <td>{p.email || '—'}</td>}
                           {temCol('cpf') && <td style={{ fontFamily: 'monospace' }}>{p.cpf || '—'}</td>}
                           {temCol('nascimento') && <td>{fmtData(p.birth_date)}</td>}

@@ -108,9 +108,11 @@ function readCsv(text) {
 }
 
 // ── telefone ─────────────────────────────────────────────────────────────────
-// Número pra ENVIO: só dígitos, com 55 no Brasil (mantém o 9 como veio).
+// Número no PADRÃO DO SISTEMA (o mesmo do WhatsApp e das Conversas, ver
+// lib/phoneBR): só dígitos, BR com 55 e SEM o 9 extra — 556984000001.
+// Assim o paciente importado casa com a conversa dele e o envio não erra.
 // Com "+" (ou 00) na frente já vem com o país; 11 dígitos cujo 3º não é 9 é
-// estrangeiro sem "+" (mesma regra do lib/phoneBR) — esses ficam como vieram.
+// estrangeiro sem "+" — esses ficam como vieram.
 export function numeroParaEnvio(raw) {
   const txt = String(raw || '').replace(/@.*/, '').trim()
   const internacional = /^(\+|00)/.test(txt)
@@ -120,7 +122,21 @@ export function numeroParaEnvio(raw) {
     d = d.replace(/^0+/, '')
     if (d.length === 10 || (d.length === 11 && d[2] === '9')) d = '55' + d
   }
+  // celular BR com o 9: 55 + DDD + 9 + 8 dígitos → tira o 9
+  if (d.length === 13 && d.startsWith('55') && d[4] === '9') d = '55' + d.slice(2, 4) + d.slice(5)
   return d.length >= 11 && d.length <= 15 ? d : ''
+}
+
+// Pra MOSTRAR: +55 (69) 98400-0001 (recoloca o 9 do celular); fixo
+// +55 (69) 3421-0000; estrangeiro +<dígitos>.
+export function fmtTelefone(d) {
+  d = String(d || '').replace(/\D/g, '')
+  if (!d) return '—'
+  const m = d.match(/^55(\d{2})(\d{8,9})$/)
+  if (!m) return '+' + d
+  let local = m[2]
+  if (local.length === 8 && /[6-9]/.test(local[0])) local = '9' + local
+  return `+55 (${m[1]}) ${local.slice(0, -4)}-${local.slice(-4)}`
 }
 
 // ── contatos ─────────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { fetchConversaContatos } from '../lib/queries'
-import { lerPlanilhaContatos, numeroParaEnvio } from '../lib/planilha'
+import { lerPlanilhaContatos, numeroParaEnvio, fmtTelefone as fmtNumero } from '../lib/planilha'
 import { Send, Upload, Users, X, CheckCircle2, Clock, AlertCircle, Search } from 'lucide-react'
 
 // Envio manual da pesquisa de satisfação (NPS), sem depender da agenda:
@@ -261,12 +261,6 @@ export default function NpsEnvioManual() {
       )}
     </div>
   )
-}
-
-// +55 (69) 98400-0001 / +55 (69) 8400-0001; estrangeiro fica +<dígitos>
-function fmtNumero(d) {
-  const m = String(d || '').match(/^55(\d{2})(\d{4,5})(\d{4})$/)
-  return m ? `+55 (${m[1]}) ${m[2]}-${m[3]}` : `+${d}`
 }
 
 function tempoTexto(n) {
