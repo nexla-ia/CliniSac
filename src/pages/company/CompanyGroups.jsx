@@ -1190,8 +1190,17 @@ export default function CompanyGroups() {
       return true
     } catch (e) {
       console.warn('webhook grupo:', e)
-      markFailed(e?.name === 'AbortError' ? 'o WhatsApp não respondeu a tempo' : 'falha de conexão', true)
-      setSendErr('⚠️ Não deu pra confirmar a entrega no WhatsApp. Confira no grupo e, se não chegou, use "Reenviar" na mensagem.')
+      // Falha de conexão (fetch rejeitou) = não chegou no servidor → não foi.
+      // Timeout ou erro HTTP do n8n = o envio pode ter acontecido antes do erro
+      // (ex.: o fluxo quebra DEPOIS de mandar) → "sem confirmação".
+      const semConexao = e?.name === 'TypeError' || /failed to fetch|networkerror|load failed/i.test(String(e?.message || ''))
+      const reason = e?.name === 'AbortError' ? 'o WhatsApp não respondeu a tempo'
+        : /^HTTP \d+/.test(e?.message || '') ? `o servidor de envio deu erro (${e.message})`
+        : 'falha de conexão'
+      markFailed(reason, !semConexao)
+      setSendErr(semConexao
+        ? '⚠️ Mensagem NÃO enviada: sem conexão com o servidor. Use "Reenviar" na mensagem.'
+        : '⚠️ Não deu pra confirmar a entrega no WhatsApp. Confira no grupo antes de reenviar (se chegou, reenviar duplica).')
       setTimeout(() => setSendErr(''), 9000)
       return false
     } finally {
@@ -1202,6 +1211,7 @@ export default function CompanyGroups() {
   async function retrySend(msg) {
     const f = failedSends[msg.id]
     if (!f || f.retrying) return
+    if (f.semResposta && !window.confirm(`A entrega não foi confirmada (${f.reason}), mas a mensagem pode ter chegado.\n\nConfira no WhatsApp do grupo: se ela já está lá, reenviar vai DUPLICAR.\n\nReenviar mesmo assim?`)) return
     setFailedSends(prev => ({ ...prev, [msg.id]: { ...f, retrying: true } }))
     const ok = await deliverGroup({ ...f, insertedId: msg.id })
     if (!ok) setFailedSends(prev => prev[msg.id] ? { ...prev, [msg.id]: { ...prev[msg.id], retrying: false } } : prev)
